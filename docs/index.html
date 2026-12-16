@@ -41,6 +41,10 @@
   #add button { flex: 1; }
   .booking { border-top: 1px solid #ddd; padding: 12px 0; }
   .booking div { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
+  .booking .extensions { gap: 8px; }
+  .extensions button { flex: 1; }
+  .expired { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #fbe3b3; }
+  #box input { display: block; width: 100%; min-height: 52px; margin-top: 12px; }
   a { color: #1558d6; }
   #status { white-space: pre-line; overflow-wrap: anywhere; }
   #dialog { position: fixed; inset: 0; overflow-y: auto; background: #000a; padding: 16px; }
@@ -163,6 +167,11 @@
     return node;
   };
 
+  // Datum och klockslag enligt mobilen, i samma form som bokningarna sparas.
+  const pad = (n) => String(n).padStart(2, '0');
+  const dateOf = (when) => `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`;
+  const timeOf = (when) => `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+
   // Nästa gång klockan är HH:MM enligt mobilen: i dag om tiden inte passerat, annars i morgon.
   function nextOccurrence(time) {
     const [hours, minutes] = time.split(':').map(Number);
@@ -171,9 +180,8 @@
     when.setHours(hours, minutes, 0, 0);
     const tomorrow = when <= now;
     if (tomorrow) when.setDate(when.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, '0');
     return {
-      date: `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`,
+      date: dateOf(when),
       day: tomorrow ? 'i morgon' : 'i dag',
     };
   }
@@ -269,10 +277,18 @@
     return link;
   }
 
-  // Appens egen lista över det som bokats härifrån. Passerade avresor faller bort.
+  // Appens egen lista över det som bokats härifrån. En passerad avresa ligger kvar som
+  // förlupen resten av det dygnet och tas bort när ett nytt har börjat.
   const readBookings = () => (store.get('mv-bookings') || [])
-    .filter((b) => new Date(`${b.date}T${b.time}`) > new Date())
+    .filter((b) => b.date >= dateOf(new Date()))
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+
+  const departure = (b) => new Date(`${b.date}T${b.time}`);
+  const isExpired = (b) => departure(b) < new Date();
+
+  const addBooking = (outlet, date, time, occasionId) => store.set('mv-bookings', [...readBookings(), {
+    key: `${outlet.id} ${date} ${time} ${Date.now()}`, outlet, date, time, occasionId,
+  }]);
 
   const forget = (booking) => store.set('mv-bookings', readBookings().filter((b) => b.key !== booking.key));
 
@@ -281,19 +297,35 @@
   function renderBookings() {
     const bookings = readBookings();
     $('bookings').replaceChildren(...bookings.map((booking) => {
+      const expired = isExpired(booking);
+      const action = (label, onClick, unavailable) => {
+        const button = element('button', label);
+        button.disabled = working || !!unavailable;
+        button.addEventListener('click', onClick);
+        return button;
+      };
       const row = element('div', '', 'booking');
-      const button = element('button', 'Avboka');
-      button.disabled = working;
-      button.addEventListener('click', () => askCancel(booking));
+      row.append(element('strong', describe(booking)));
+      if (expired) row.append(element('span', 'Förlupen', 'expired'));
+
+      // +1 och +2 räknas från den bokade avresan, och kräver att den nya tiden inte har passerat.
+      const extensions = element('div', '', 'extensions');
+      extensions.append(...[1, 2].map((hours) => {
+        const later = departure(booking);
+        later.setHours(later.getHours() + hours);
+        return action(`+${hours}`, () => extend(booking, dateOf(later), timeOf(later)), later <= new Date());
+      }), action('Förläng...', () => askExtend(booking)));
+
       const actions = element('div', '');
-      actions.append(qtLink(booking.outlet), button);
-      row.append(element('strong', describe(booking)), actions);
+      actions.append(qtLink(booking.outlet));
+      if (!expired) actions.append(action('Avboka', () => askCancel(booking)));
+      row.append(extensions, actions);
       return row;
     }));
     if (!bookings.length) $('bookings').append(element('p', 'Inga tider bokade från den här appen.'));
   }
 
-  // buttons: [text, vad som händer, klass]. Varje knapp stänger rutan.
+  // lines: text eller färdiga element. buttons: [text, vad som händer, klass]. Varje knapp stänger rutan.
   function showDialog(title, lines, outlet, buttons = [['OK', null, 'primary']]) {
     const nodes = buttons.map(([label, action, className]) => {
       const button = element('button', label, className);
@@ -303,7 +335,8 @@
       });
       return button;
     });
-    $('box').replaceChildren(element('h2', title), ...lines.filter(Boolean).map((line) => element('p', line)),
+    $('box').replaceChildren(element('h2', title),
+      ...lines.filter(Boolean).map((line) => (line instanceof Node ? line : element('p', line))),
       ...nodes, qtLink(outlet));
     $('dialog').hidden = false;
   }
@@ -353,45 +386,120 @@
     }
   }
 
-  async function choose(time) {
-    if (working || !selected) return;
-    const outlet = selected;
-    const when = nextOccurrence(time);
-    const summary = `${outlet.name}, avresa ${when.day} ${time} (${when.date})`;
+  // Kör ett arbete mot servern i taget, med en statusrad så länge det pågår.
+  async function whileWorking(message, work) {
+    if (working) return;
     working = true;
     render();
-    $('status').textContent = `Bokar ${summary} ...`;
+    $('status').textContent = message;
     try {
-      const reply = await call('book', outlet, when.date, time);
-      if (!reply.ok) {
-        showDialog('❌ Tiden bokades inte', [summary, reply.error], outlet);
-      } else if (reply.status === 'booked') {
-        store.set('mv-bookings', [...readBookings(), {
-          key: `${outlet.id} ${when.date} ${time} ${Date.now()}`,
-          outlet,
-          date: when.date,
-          time,
-          occasionId: reply.occasionId,
-        }]);
-        // Frågan om favorit kommer efter bekräftelsen, så att den inte skymmer den.
-        const ask = countBooking(outlet.number);
-        showDialog('✅ Tiden är bokad', [
-          summary,
-          outlet.area,
-          reply.cost && `Kostnad: ${reply.cost}`,
-          reply.message && `Systemets svar: ${reply.message}`,
-        ], outlet, [['OK', ask ? () => askFavorite(outlet) : null, 'primary']]);
-      } else {
-        showDialog('⚠️ Oklart om tiden bokades', [summary, reply.message, 'Kontrollera innan du försöker igen.'], outlet);
-      }
-    } catch (error) {
-      // Anropet till Google bröts: bokningen kan ha hunnit gå igenom.
-      showDialog('⚠️ Oklart om tiden bokades', [summary, 'Kontakten bröts.', 'Kontrollera innan du försöker igen.'], outlet);
+      await work();
     } finally {
       working = false;
       $('status').textContent = '';
       render();
     }
+  }
+
+  // Bokar, lägger tiden i appens lista och visar hur det gick.
+  // note: tillägg om det inte gick vägen. retry: knappar vid nej. done: knappar när det gick bra.
+  async function bookAndReport(outlet, date, time, summary, { title = '✅ Tiden är bokad', note, retry, done } = {}) {
+    try {
+      const reply = await call('book', outlet, date, time);
+      if (!reply.ok) {
+        showDialog('❌ Tiden bokades inte', [summary, reply.error, note], outlet, retry);
+      } else if (reply.status === 'booked') {
+        addBooking(outlet, date, time, reply.occasionId);
+        showDialog(title, [
+          summary,
+          outlet.area,
+          reply.cost && `Kostnad: ${reply.cost}`,
+          reply.message && `Systemets svar: ${reply.message}`,
+        ], outlet, done && done());
+      } else {
+        showDialog('⚠️ Oklart om tiden bokades',
+          [summary, reply.message, note, 'Kontrollera innan du försöker igen.'], outlet);
+      }
+    } catch (error) {
+      // Anropet till Google bröts: bokningen kan ha hunnit gå igenom.
+      showDialog('⚠️ Oklart om tiden bokades',
+        [summary, 'Kontakten bröts.', note, 'Kontrollera innan du försöker igen.'], outlet);
+    }
+  }
+
+  async function choose(time) {
+    if (working || !selected) return;
+    const outlet = selected;
+    const when = nextOccurrence(time);
+    const summary = `${outlet.name}, avresa ${when.day} ${time} (${when.date})`;
+    await whileWorking(`Bokar ${summary} ...`, () => bookAndReport(outlet, when.date, time, summary, {
+      // Frågan om favorit kommer efter bekräftelsen, så att den inte skymmer den.
+      done: () => {
+        const ask = countBooking(outlet.number);
+        return [['OK', ask ? () => askFavorite(outlet) : null, 'primary']];
+      },
+    }));
+  }
+
+  // Förlängning: den gamla tiden avbokas först, sedan bokas den nya.
+  async function extend(booking, date, time) {
+    if (!(new Date(`${date}T${time}`) > new Date())) {
+      askExtend(booking, date, time, 'Välj ett datum och en tid som inte har passerat.');
+      return;
+    }
+    const expired = isExpired(booking);
+    if (!booking.occasionId && !expired) {
+      showDialog('Kan inte förlänga här',
+        [describe(booking), 'Appen fick inget id för bokningen. Ändra tiden i QT Kund.'], booking.outlet);
+      return;
+    }
+    const summary = `${booking.outlet.name}, ny avresa ${date} kl ${time}`;
+
+    await whileWorking('Förlänger ...', async () => {
+      if (booking.occasionId) {
+        let cancelled;
+        try {
+          cancelled = await call('cancel', booking.outlet, booking.occasionId);
+        } catch (error) {
+          cancelled = { ok: false, error: 'Kontakten bröts.' };
+        }
+        const removed = cancelled.ok && (cancelled.status === 'cancelled' || cancelled.status === 'gone');
+        // En förlupen tid har inget att skydda: den nya bokas även om den gamla inte gick att ta bort.
+        if (cancelled.loggedOut || (!removed && !expired)) {
+          showDialog('❌ Tiden förlängdes inte', [describe(booking), cancelled.error || cancelled.message,
+            'Ingen ny tid har bokats. Kontrollera den gamla i QT Kund.'], booking.outlet);
+          return;
+        }
+      }
+      forget(booking);
+      await bookAndReport(booking.outlet, date, time, summary, expired ? { title: '✅ Tiden är förlängd' } : {
+        title: '✅ Tiden är förlängd',
+        note: `Den gamla tiden (${booking.date} kl ${booking.time}) är redan avbokad.`,
+        retry: [['Boka gamla tiden igen', () => restore(booking), 'primary'], ['Stäng']],
+      });
+    });
+  }
+
+  // Tar tillbaka tiden som avbokades när den nya inte gick att boka.
+  async function restore(booking) {
+    await whileWorking('Bokar den gamla tiden ...',
+      () => bookAndReport(booking.outlet, booking.date, booking.time, describe(booking)));
+  }
+
+  function askExtend(booking, date = booking.date, time = booking.time, problem = '') {
+    if (working) return;
+    const field = (type, value, label) => {
+      const input = element('input', '');
+      input.type = type;
+      input.value = value;
+      input.setAttribute('aria-label', label);
+      return input;
+    };
+    const dateInput = field('date', date, 'Nytt avresedatum');
+    dateInput.min = dateOf(new Date());
+    const timeInput = field('time', time, 'Ny avresetid');
+    showDialog('Förläng tiden', [describe(booking), problem, dateInput, timeInput], booking.outlet,
+      [['Boka ny tid', () => extend(booking, dateInput.value, timeInput.value.slice(0, 5)), 'primary'], ['Stäng']]);
   }
 
   // Ber webbläsaren erbjuda att spara inloggningen. Stöds av Chrome, övriga avgör det själva.
@@ -515,6 +623,10 @@
     $('install').hidden = false;
     $(`install-${platform}`).hidden = false;
   }
+
+  // En tid kan bli förlupen medan appen står öppen eller ligger i bakgrunden.
+  setInterval(renderBookings, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) renderBookings(); });
 
   $('number').value = store.get('mv-number') || '';
   render();
