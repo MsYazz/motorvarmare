@@ -40,9 +40,9 @@
   #add input { flex-basis: 100%; min-height: 52px; }
   #add button { flex: 1; }
   .booking { border-top: 1px solid #ddd; padding: 12px 0; }
-  .booking div { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
-  .booking .extensions { gap: 8px; }
-  .extensions button { flex: 1; }
+  .booking .buttons { display: flex; gap: 8px; margin: 8px 0; }
+  .buttons button { flex: 1; padding: 0; }
+  .buttons svg { width: 26px; height: 26px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .expired { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #fbe3b3; }
   #box input { display: block; width: 100%; min-height: 52px; margin-top: 12px; }
   a { color: #1558d6; }
@@ -294,12 +294,29 @@
 
   const describe = (b) => `${b.outlet.name}, avresa ${b.date} kl ${b.time}`;
 
+  // Ikoner som ritas i sidan, så att de ser likadana ut på alla telefoner.
+  const ICONS = { pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3', cross: 'M6 6l12 12M18 6L6 18' };
+
+  function icon(name) {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(namespace, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(namespace, 'path');
+    path.setAttribute('d', ICONS[name]);
+    svg.append(path);
+    return svg;
+  }
+
   function renderBookings() {
     const bookings = readBookings();
     $('bookings').replaceChildren(...bookings.map((booking) => {
       const expired = isExpired(booking);
-      const action = (label, onClick, unavailable) => {
-        const button = element('button', label);
+      const action = (content, label, onClick, unavailable) => {
+        const button = element('button', '');
+        button.append(content);
+        button.setAttribute('aria-label', label);
+        button.title = label;
         button.disabled = working || !!unavailable;
         button.addEventListener('click', onClick);
         return button;
@@ -309,17 +326,18 @@
       if (expired) row.append(element('span', 'Förlupen', 'expired'));
 
       // +1 och +2 räknas från den bokade avresan, och kräver att den nya tiden inte har passerat.
-      const extensions = element('div', '', 'extensions');
-      extensions.append(...[1, 2].map((hours) => {
+      // Pennan ändrar till valfri tid. Krysset avbokar, och går inte att trycka på när tiden är förlupen.
+      const buttons = element('div', '', 'buttons');
+      buttons.append(...[1, 2].map((hours) => {
         const later = departure(booking);
         later.setHours(later.getHours() + hours);
-        return action(`+${hours}`, () => extend(booking, dateOf(later), timeOf(later)), later <= new Date());
-      }), action('Förläng...', () => askExtend(booking)));
+        return action(`+${hours}`, hours === 1 ? 'Förläng en timme' : 'Förläng två timmar',
+          () => extend(booking, dateOf(later), timeOf(later)), later <= new Date());
+      }),
+      action(icon('pencil'), 'Ändra tiden', () => askExtend(booking)),
+      action(icon('cross'), 'Avboka', () => askCancel(booking), expired));
 
-      const actions = element('div', '');
-      actions.append(qtLink(booking.outlet));
-      if (!expired) actions.append(action('Avboka', () => askCancel(booking)));
-      row.append(extensions, actions);
+      row.append(buttons, qtLink(booking.outlet));
       return row;
     }));
     if (!bookings.length) $('bookings').append(element('p', 'Inga tider bokade från den här appen.'));
@@ -441,7 +459,7 @@
     }));
   }
 
-  // Förlängning: den gamla tiden avbokas först, sedan bokas den nya.
+  // Ändrad avresa: den gamla tiden avbokas först, sedan bokas den nya.
   async function extend(booking, date, time) {
     if (!(new Date(`${date}T${time}`) > new Date())) {
       askExtend(booking, date, time, 'Välj ett datum och en tid som inte har passerat.');
@@ -449,13 +467,13 @@
     }
     const expired = isExpired(booking);
     if (!booking.occasionId && !expired) {
-      showDialog('Kan inte förlänga här',
+      showDialog('Kan inte ändra här',
         [describe(booking), 'Appen fick inget id för bokningen. Ändra tiden i QT Kund.'], booking.outlet);
       return;
     }
     const summary = `${booking.outlet.name}, ny avresa ${date} kl ${time}`;
 
-    await whileWorking('Förlänger ...', async () => {
+    await whileWorking('Ändrar ...', async () => {
       if (booking.occasionId) {
         let cancelled;
         try {
@@ -466,14 +484,14 @@
         const removed = cancelled.ok && (cancelled.status === 'cancelled' || cancelled.status === 'gone');
         // En förlupen tid har inget att skydda: den nya bokas även om den gamla inte gick att ta bort.
         if (cancelled.loggedOut || (!removed && !expired)) {
-          showDialog('❌ Tiden förlängdes inte', [describe(booking), cancelled.error || cancelled.message,
+          showDialog('❌ Tiden ändrades inte', [describe(booking), cancelled.error || cancelled.message,
             'Ingen ny tid har bokats. Kontrollera den gamla i QT Kund.'], booking.outlet);
           return;
         }
       }
       forget(booking);
-      await bookAndReport(booking.outlet, date, time, summary, expired ? { title: '✅ Tiden är förlängd' } : {
-        title: '✅ Tiden är förlängd',
+      await bookAndReport(booking.outlet, date, time, summary, expired ? { title: '✅ Tiden är ändrad' } : {
+        title: '✅ Tiden är ändrad',
         note: `Den gamla tiden (${booking.date} kl ${booking.time}) är redan avbokad.`,
         retry: [['Boka gamla tiden igen', () => restore(booking), 'primary'], ['Stäng']],
       });
@@ -498,7 +516,7 @@
     const dateInput = field('date', date, 'Nytt avresedatum');
     dateInput.min = dateOf(new Date());
     const timeInput = field('time', time, 'Ny avresetid');
-    showDialog('Förläng tiden', [describe(booking), problem, dateInput, timeInput], booking.outlet,
+    showDialog('Ändra tiden', [describe(booking), problem, dateInput, timeInput], booking.outlet,
       [['Boka ny tid', () => extend(booking, dateInput.value, timeInput.value.slice(0, 5)), 'primary'], ['Stäng']]);
   }
 
