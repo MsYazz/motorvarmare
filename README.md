@@ -16,6 +16,10 @@ Författare: Ella Persson
 
 Sidan anropar Apps Script med `POST`. Skriptet loggar in mot QT Kund, söker stolpar, bokar och avbokar.
 
+*Hämta mina bokningar* går igenom alla stolpar, 20 åt gången, och tar de rader som har ett kryss. En tid
+flera dagar fram syns inte på stolpens status när ingen kabel är inkopplad, så det räcker inte att titta
+på de upptagna. En hämtning är drygt 200 anrop mot Googles dagskvot för hela skriptet.
+
 ## Lösenord och data
 
 - Lösenordet skickas till skriptet vid inloggningen och sparas eller loggas inte.

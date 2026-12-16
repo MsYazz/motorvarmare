@@ -16,7 +16,7 @@ function doGet() {
 
 // Webbsidan på GitHub Pages anropar hit. Kroppen är JSON: { name, args }.
 function doPost(e) {
-  const handlers = { login: login, search: search, book: book, cancel: cancel };
+  const handlers = { login: login, search: search, book: book, cancel: cancel, listOutlets: listOutlets, bookings: bookings };
   let reply = { ok: false, error: 'Ogiltigt anrop.' };
   try {
     const request = JSON.parse(e.postData.contents);
@@ -79,39 +79,43 @@ function signIn_(username, password) {
 
 function search(jar, number) {
   return respond_(jar, function (cookies) {
-    const overview = page_(cookies, './?p=outletheat');
-    const groups = elements_(overview, 'a')
-      .map(function (a) {
-        const match = /[?&]group=(\d+)$/.exec(a.attributes.href || '');
-        return match && { id: match[1], area: text_(a.inner).replace(/\s*\(\d+\)$/, '') };
-      })
-      .filter(Boolean);
-    if (!groups.length) throw new UserError_('Hittade inga områden på sidan.');
-
+    const wanted = new RegExp('(^|\\D)' + String(number).replace(/\D/g, '') + '$');
+    const groups = groups_(cookies);
     for (let i = 0; i < groups.length; i++) {
-      const page = page_(cookies, './?p=outletheat&group=' + groups[i].id);
-      const rows = elements_(page, 'li');
-      for (let j = 0; j < rows.length; j++) {
-        const id = /^outlet-(\d+)$/.exec(rows[j].attributes.id || '');
-        if (!id) continue;
-        const spans = elements_(rows[j].inner, 'span');
-        const name = spans.filter(hasClass_('name'))[0];
-        if (!name) continue;
-        const label = text_(name.inner);
-        if (!new RegExp('(^|\\D)' + String(number).replace(/\D/g, '') + '$').test(label)) continue;
-        const busy = spans.filter(hasClass_('busy'))[0];
-        return {
-          outlet: {
-            id: id[1],
-            group: groups[i].id,
-            name: label,
-            area: groups[i].area,
-            busy: !!busy && !/display:\s*none/.test(busy.attributes.style || ''),
-          },
-        };
-      }
+      const outlet = outletsIn_(cookies, groups[i])
+        .filter(function (found) { return wanted.test(found.name); })[0];
+      if (outlet) return { outlet: outlet };
     }
     return { outlet: null };
+  });
+}
+
+// Alla uttag. De upptagna först, eftersom en bokning oftast syns där.
+function listOutlets(jar) {
+  return respond_(jar, function (cookies) {
+    const all = [].concat.apply([], groups_(cookies).map(function (group) { return outletsIn_(cookies, group); }));
+    const busy = function (outlet) { return outlet.busy; };
+    return { outlets: all.filter(busy).concat(all.filter(function (outlet) { return !busy(outlet); })) };
+  });
+}
+
+// Den inloggades bokade tider på högst 20 uttag. Bara egna bokningar har ett kryss på qtkund.
+const BOOKINGS_PER_CALL = 20;
+
+function bookings(jar, outlets) {
+  return respond_(jar, function (cookies) {
+    if (!Array.isArray(outlets) || !outlets.length || outlets.length > BOOKINGS_PER_CALL ||
+        !outlets.every(function (o) { return o && /^\d+$/.test(o.id) && /^\d+$/.test(o.group); })) {
+      throw new UserError_('Ogiltig förfrågan.');
+    }
+    const paths = outlets.map(function (o) { return './?p=outletheat&group=' + o.group + '&outlet=' + o.id; });
+    const found = [];
+    pages_(cookies, paths).forEach(function (html, i) {
+      occasionRows_(html).forEach(function (row) {
+        found.push({ outlet: outlets[i].id, occasionId: row.occasionId, text: row.text });
+      });
+    });
+    return { bookings: found };
   });
 }
 
@@ -223,11 +227,7 @@ function request_(jar, path, form, json) {
     };
     // Sidans egna skript skickar den här rubriken, ett vanligt inloggningsformulär gör det inte.
     if (ajax) options.headers['X-Requested-With'] = 'XMLHttpRequest';
-    // Namn som token[3113][1809] ska med. Bara tecken som skulle förstöra rubriken stoppas.
-    const cookie = Object.keys(jar)
-      .filter(function (name) { return /^[^=;,\s]+$/.test(name) && !/[;\r\n]/.test(jar[name]); })
-      .map(function (name) { return name + '=' + jar[name]; })
-      .join('; ');
+    const cookie = cookieHeader_(jar);
     if (cookie) options.headers.Cookie = cookie;
     if (body && json) {
       options.contentType = 'application/json';
@@ -237,12 +237,7 @@ function request_(jar, path, form, json) {
     }
 
     const response = UrlFetchApp.fetch(url, options);
-    const headers = response.getAllHeaders();
-    let location = null;
-    Object.keys(headers).forEach(function (key) {
-      if (key.toLowerCase() === 'set-cookie') storeCookies_(jar, [].concat(headers[key]));
-      if (key.toLowerCase() === 'location') location = String(headers[key]);
-    });
+    const location = receive_(jar, response);
 
     const code = response.getResponseCode();
     if (code >= 300 && code < 400 && location) {
@@ -261,6 +256,101 @@ function request_(jar, path, form, json) {
   throw new UserError_('qtkund skickade vidare för många gånger.');
 }
 
+// Namn som token[3113][1809] ska med. Bara tecken som skulle förstöra rubriken stoppas.
+function cookieHeader_(jar) {
+  return Object.keys(jar)
+    .filter(function (name) { return /^[^=;,\s]+$/.test(name) && !/[;\r\n]/.test(jar[name]); })
+    .map(function (name) { return name + '=' + jar[name]; })
+    .join('; ');
+}
+
+// Sparar svarets kakor och ger tillbaka vart det vill skicka oss, om det vill det.
+function receive_(jar, response) {
+  const headers = response.getAllHeaders();
+  let location = null;
+  Object.keys(headers).forEach(function (key) {
+    if (key.toLowerCase() === 'set-cookie') storeCookies_(jar, [].concat(headers[key]));
+    if (key.toLowerCase() === 'location') location = String(headers[key]);
+  });
+  return location;
+}
+
+// Flera sidor samtidigt. Den första hämtas ensam, så att en utgången session förnyas bara en gång.
+function pages_(jar, paths) {
+  const first = page_(jar, paths[0]);
+  const rest = paths.slice(1);
+  if (!rest.length) return [first];
+  const responses = UrlFetchApp.fetchAll(rest.map(function (path) {
+    return {
+      url: BASE + path.replace(/^\.\//, ''),
+      followRedirects: false,
+      muteHttpExceptions: true,
+      headers: { 'Accept-Language': 'sv-SE,sv', Cookie: cookieHeader_(jar) },
+    };
+  }));
+  return [first].concat(responses.map(function (response, i) {
+    receive_(jar, response);
+    // Gick det inte rakt fram görs det om på vanligt sätt, som följer omdirigeringar och ger rätt fel.
+    if (response.getResponseCode() !== 200) return page_(jar, rest[i]);
+    const html = response.getContentText();
+    if (isLogin_(html)) throw new LoggedOut_('Du behöver logga in igen.');
+    return html;
+  }));
+}
+
+function isLogin_(html) {
+  return elements_(html, 'input', true).some(function (input) { return input.attributes.name === 'login'; });
+}
+
+function groups_(jar) {
+  const groups = elements_(page_(jar, './?p=outletheat'), 'a')
+    .map(function (a) {
+      const match = /[?&]group=(\d+)$/.exec(a.attributes.href || '');
+      return match && { id: match[1], area: text_(a.inner).replace(/\s*\(\d+\)$/, '') };
+    })
+    .filter(Boolean);
+  if (!groups.length) throw new UserError_('Hittade inga områden på sidan.');
+  return groups;
+}
+
+function outletsIn_(jar, group) {
+  return elements_(page_(jar, './?p=outletheat&group=' + group.id), 'li')
+    .map(function (row) {
+      const id = /^outlet-(\d+)$/.exec(row.attributes.id || '');
+      if (!id) return null;
+      const spans = elements_(row.inner, 'span');
+      const name = spans.filter(hasClass_('name'))[0];
+      if (!name) return null;
+      const busy = spans.filter(hasClass_('busy'))[0];
+      return {
+        id: id[1],
+        group: group.id,
+        name: text_(name.inner),
+        area: group.area,
+        busy: !!busy && !/display:\s*none/.test(busy.attributes.style || ''),
+      };
+    })
+    .filter(Boolean);
+}
+
+// Varje bokad rad: id att avboka med och texten om när, till exempel "Fredag 18 December 07:00".
+function occasionRows_(html) {
+  const rows = [];
+  elements_(html, 'li').forEach(function (li) {
+    const occasionId = occasions_(li.inner)[0];
+    if (!occasionId) return;
+    const label = elements_(li.inner, 'a').filter(hasClass_('link'))[0];
+    rows.push({ occasionId: occasionId, text: label ? text_(label.inner) : '' });
+  });
+  // Hellre en bokning utan tid än en som saknas.
+  occasions_(html).forEach(function (occasionId) {
+    if (!rows.some(function (row) { return row.occasionId === occasionId; })) {
+      rows.push({ occasionId: occasionId, text: '' });
+    }
+  });
+  return rows;
+}
+
 function storeCookies_(jar, lines) {
   lines.forEach(function (line) {
     const match = /^\s*([^=;\s]+)=([^;]*)/.exec(line);
@@ -272,8 +362,7 @@ function storeCookies_(jar, lines) {
 
 function page_(jar, path, loginMessage) {
   const html = request_(jar, path);
-  const isLogin = elements_(html, 'input', true).some(function (input) { return input.attributes.name === 'login'; });
-  if (isLogin) throw new LoggedOut_(loginMessage || 'Du behöver logga in igen.');
+  if (isLogin_(html)) throw new LoggedOut_(loginMessage || 'Du behöver logga in igen.');
   return html;
 }
 
