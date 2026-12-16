@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 16px; background: #f2f2f2; color: #111; }
+  button, input { font-size: 18px; border-radius: 10px; min-height: 52px; }
+  button { border: 0; padding: 0 18px; background: #e4e4e4; color: #111; }
+  button:disabled { opacity: .4; }
+  .primary { background: #1e8e3e; color: #fff; }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 20px; margin: 0 0 8px; }
+  form { display: flex; gap: 8px; margin: 16px 0; }
+  form.stacked { flex-direction: column; }
+  input { flex: 1; min-width: 0; border: 1px solid #999; padding: 0 12px; background: #fff; color: #111; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  #presets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+  #presets button { min-height: 72px; font-size: 24px; }
+  #presets.removing button { background: #b3261e; color: #fff; }
+  .warning { color: #b3261e; font-weight: 600; }
+  #remove { margin-bottom: 16px; }
+  #favorites { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  #favorites:empty { display: none; }
+  #favorites .current { outline: 3px solid #1e8e3e; }
+  #outlet button { margin-top: 12px; }
+  summary { font-size: 18px; cursor: pointer; padding: 6px 0; }
+  details h3 { font-size: 17px; margin: 16px 0 4px; }
+  details ol { margin: 0; padding-left: 22px; }
+  details li { margin: 6px 0; }
+  #add { flex-wrap: wrap; margin-bottom: 0; }
+  #add input { flex-basis: 100%; min-height: 52px; }
+  #add button { flex: 1; }
+  .booking { border-top: 1px solid #ddd; padding: 12px 0; }
+  .booking div { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
+  a { color: #1558d6; }
+  #status { white-space: pre-line; overflow-wrap: anywhere; }
+  #dialog { position: fixed; inset: 0; overflow-y: auto; background: #000a; padding: 16px; }
+  #box { background: #fff; border-radius: 14px; padding: 20px; margin-top: 10vh; }
+  #box p { margin: 8px 0; }
+  #box button, #box a { display: block; width: 100%; margin-top: 12px; text-align: center; }
+  #box a { color: #1558d6; padding: 10px; }
+</style>
+</head>
+<body>
+  <header><h1>Motorvärmare</h1><button id="logout" hidden>Logga ut</button></header>
+
+  <div id="login-view" hidden>
+    <form id="login" class="stacked">
+      <input id="username" name="username" autocomplete="username" placeholder="Användarnamn" autocapitalize="none" required>
+      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Lösenord" required>
+      <button class="primary">Logga in</button>
+    </form>
+    <p>Appen sparar inte lösenordet. Du kan spara det i din lösenordshanterare om den frågar.</p>
+  </div>
+
+  <p id="status" role="status"></p>
+
+  <div id="main" hidden>
+    <form id="search">
+      <input id="number" inputmode="numeric" pattern="[0-9]*" placeholder="Stolpens nummer" aria-label="Stolpens nummer">
+      <button id="search-button" class="primary">Sök</button>
+    </form>
+    <div id="favorites" aria-label="Favoritstolpar"></div>
+    <div id="outlet" class="card" hidden></div>
+    <p id="hint"></p>
+    <div id="presets"></div>
+    <button id="remove">Ta bort förval</button>
+    <div class="card">
+      <h2>Mina bokade tider</h2>
+      <div id="bookings"></div>
+    </div>
+    <div class="card" id="custom">
+      <h2>Anpassad tid</h2>
+      <form id="add">
+        <input id="time" type="time" aria-label="Anpassad avresetid">
+        <button type="button" id="book-custom" class="primary">Boka</button>
+        <button>+ Lägg till förval</button>
+      </form>
+    </div>
+  </div>
+
+  <details class="card" id="install" hidden>
+    <summary>Lägg till appen på hemskärmen</summary>
+    <div id="install-android" hidden>
+      <h3>Android (Chrome)</h3>
+      <ol>
+        <li>Öppna appens länk i Chrome.</li>
+        <li>Tryck på menyn <strong>⋮</strong> uppe till höger.</li>
+        <li>Välj <strong>Lägg till på startskärmen</strong> och bekräfta.</li>
+      </ol>
+    </div>
+    <div id="install-ios" hidden>
+      <h3>iPhone (Safari)</h3>
+      <ol>
+        <li>Öppna appens länk i Safari.</li>
+        <li>Tryck på <strong>Dela</strong>, rutan med en pil uppåt. Ser du den inte, tryck först på <strong>···</strong>.</li>
+        <li>Välj <strong>Lägg till på hemskärmen</strong> och tryck på <strong>Lägg till</strong>. Saknas valet, tryck på <strong>Visa mer</strong>.</li>
+      </ol>
+    </div>
+  </details>
+
+  <div id="dialog" hidden><div id="box" role="alertdialog"></div></div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const DEFAULT_PRESETS = ['07:00', '16:00'];
+  let selected = null;
+  let working = false;
+  let removing = false;
+
+  // Lagringen kan vara avstängd i webbläsaren. Då fungerar appen ändå, men glömmer allt.
+  const memory = {};
+  const store = {
+    get(key) {
+      try { return JSON.parse(localStorage.getItem(key)); } catch (error) { return memory[key] ?? null; }
+    },
+    set(key, value) {
+      memory[key] = value;
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) { /* se ovan */ }
+    },
+  };
+
+  const run = (name, ...args) => new Promise((resolve, reject) => {
+    google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args);
+  });
+
+  // Anropar servern med inloggningskakorna och sparar de nya som kommer tillbaka.
+  async function call(name, ...args) {
+    const reply = await run(name, store.get('mv-jar'), ...args);
+    if (reply.loggedOut) {
+      store.set('mv-jar', null);
+      showView(false);
+    } else {
+      store.set('mv-jar', reply.jar);
+    }
+    return reply;
+  }
+
+  function showView(loggedIn) {
+    $('login-view').hidden = loggedIn;
+    $('main').hidden = !loggedIn;
+    $('logout').hidden = !loggedIn;
+  }
+
+  const element = (tag, text, className) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+
+  // Nästa gång klockan är HH:MM enligt mobilen: i dag om tiden inte passerat, annars i morgon.
+  function nextOccurrence(time) {
+    const [hours, minutes] = time.split(':').map(Number);
+    const now = new Date();
+    const when = new Date(now);
+    when.setHours(hours, minutes, 0, 0);
+    const tomorrow = when <= now;
+    if (tomorrow) when.setDate(when.getDate() + 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    return {
+      date: `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`,
+      day: tomorrow ? 'i morgon' : 'i dag',
+    };
+  }
+
+  const readPresets = () => store.get('mv-presets') || DEFAULT_PRESETS;
+
+  function writePresets(presets) {
+    store.set('mv-presets', [...new Set(presets)].sort());
+    render();
+  }
+
+  // Favoritstolpar: { number, name }, sorterade efter numret på stolpen.
+  const readFavorites = () => store.get('mv-favorites') || [];
+
+  // Stolpar som en redan har sagt nej till, eller tagit bort, frågar appen inte om igen.
+  const readDeclined = () => store.get('mv-declined') || [];
+  const decline = (number) => store.set('mv-declined', [...new Set([...readDeclined(), number])]);
+
+  function toggleFavorite(number, name) {
+    const favorites = readFavorites();
+    const others = favorites.filter((f) => f.number !== number);
+    if (others.length === favorites.length) others.push({ number, name });
+    else decline(number);
+    store.set('mv-favorites', others.sort((a, b) => a.number - b.number));
+    render();
+  }
+
+  // En stolpe räknas som ofta använd efter så här många bokningar inom så här många dagar.
+  const FREQUENT_BOOKINGS = 5;
+  const FREQUENT_DAYS = 30;
+
+  // Räknar en lyckad bokning. Sant när det är dags att fråga om favorit.
+  function countBooking(number) {
+    const since = Date.now() - FREQUENT_DAYS * 24 * 60 * 60 * 1000;
+    const usage = store.get('mv-usage') || {};
+    usage[number] = [...(usage[number] || []).filter((at) => at > since), Date.now()];
+    store.set('mv-usage', usage);
+    return usage[number].length >= FREQUENT_BOOKINGS
+      && !readFavorites().some((f) => f.number === number)
+      && !readDeclined().includes(number);
+  }
+
+  function renderFavorites() {
+    $('favorites').replaceChildren(...readFavorites().map((favorite) => {
+      const current = selected && selected.name === favorite.name;
+      const button = element('button', `★ ${favorite.name}`, current ? 'current' : '');
+      button.type = 'button';
+      button.disabled = working;
+      button.addEventListener('click', () => {
+        $('number').value = favorite.number;
+        $('search').requestSubmit();
+      });
+      return button;
+    }));
+  }
+
+  function render() {
+    const card = $('outlet');
+    card.hidden = !selected;
+    if (selected) {
+      card.replaceChildren(element('h2', selected.name), element('div', selected.area));
+      if (selected.busy) card.append(element('p', 'Uttaget är upptaget just nu.', 'warning'));
+      const { number, name } = selected;
+      const saved = readFavorites().some((f) => f.number === number);
+      const favorite = element('button', saved ? '★ Ta bort favorit' : '☆ Lägg till favorit');
+      favorite.addEventListener('click', () => toggleFavorite(number, name));
+      card.append(favorite);
+    }
+    renderFavorites();
+    $('presets').className = removing ? 'removing' : '';
+    $('presets').replaceChildren(...readPresets().map((time) => {
+      const button = element('button', removing ? `Ta bort ${time}` : time, removing ? '' : 'primary');
+      button.disabled = working || (!removing && !selected);
+      button.addEventListener('click', () => {
+        if (removing) writePresets(readPresets().filter((t) => t !== time));
+        else choose(time);
+      });
+      return button;
+    }));
+    $('remove').textContent = removing ? 'Klar' : 'Ta bort förval';
+    $('book-custom').disabled = working || !selected;
+    $('hint').textContent = removing ? 'Tryck på den tid som ska bort.'
+      : selected ? 'Tryck på avresetid för att boka direkt:' : 'Sök först fram din stolpe.';
+    renderBookings();
+  }
+
+  function qtLink(outlet) {
+    const link = element('a', 'Visa i QT Kund');
+    link.href = `https://3113.qtkund.se/?p=outletheat&group=${outlet.group}&outlet=${outlet.id}`;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    return link;
+  }
+
+  // Appens egen lista över det som bokats härifrån. Passerade avresor faller bort.
+  const readBookings = () => (store.get('mv-bookings') || [])
+    .filter((b) => new Date(`${b.date}T${b.time}`) > new Date())
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+
+  const forget = (booking) => store.set('mv-bookings', readBookings().filter((b) => b.key !== booking.key));
+
+  const describe = (b) => `${b.outlet.name}, avresa ${b.date} kl ${b.time}`;
+
+  function renderBookings() {
+    const bookings = readBookings();
+    $('bookings').replaceChildren(...bookings.map((booking) => {
+      const row = element('div', '', 'booking');
+      const button = element('button', 'Avboka');
+      button.disabled = working;
+      button.addEventListener('click', () => askCancel(booking));
+      const actions = element('div', '');
+      actions.append(qtLink(booking.outlet), button);
+      row.append(element('strong', describe(booking)), actions);
+      return row;
+    }));
+    if (!bookings.length) $('bookings').append(element('p', 'Inga tider bokade från den här appen.'));
+  }
+
+  // buttons: [text, vad som händer, klass]. Varje knapp stänger rutan.
+  function showDialog(title, lines, outlet, buttons = [['OK', null, 'primary']]) {
+    const nodes = buttons.map(([label, action, className]) => {
+      const button = element('button', label, className);
+      button.addEventListener('click', () => {
+        $('dialog').hidden = true;
+        if (action) action();
+      });
+      return button;
+    });
+    $('box').replaceChildren(element('h2', title), ...lines.filter(Boolean).map((line) => element('p', line)),
+      ...nodes, qtLink(outlet));
+    $('dialog').hidden = false;
+  }
+
+  function askFavorite(outlet) {
+    showDialog('Spara som favorit?',
+      [`Du har bokat ${outlet.name} flera gånger. Som favorit söker du fram den med ett tryck.`], outlet,
+      [['Ja, lägg till', () => toggleFavorite(outlet.number, outlet.name), 'primary'],
+        ['Nej tack', () => decline(outlet.number)]]);
+  }
+
+  function askCancel(booking) {
+    if (working) return;
+    if (!booking.occasionId) {
+      showDialog('Kan inte avboka här', [describe(booking), 'Appen fick inget id för bokningen. Avboka i QT Kund.'],
+        booking.outlet, [['Stäng', null, 'primary'], ['Ta bort ur listan', () => { forget(booking); render(); }]]);
+      return;
+    }
+    showDialog('Avboka tiden?', [describe(booking)], booking.outlet,
+      [['Ja, avboka', () => cancelBooking(booking), 'primary'], ['Nej, behåll']]);
+  }
+
+  async function cancelBooking(booking) {
+    if (working) return;
+    working = true;
+    render();
+    $('status').textContent = 'Avbokar ...';
+    const summary = describe(booking);
+    try {
+      const reply = await call('cancel', booking.outlet, booking.occasionId);
+      if (!reply.ok) {
+        showDialog('❌ Tiden avbokades inte', [summary, reply.error], booking.outlet);
+      } else if (reply.status === 'cancelled') {
+        forget(booking); // ingen ruta: att tiden försvinner ur listan räcker
+      } else if (reply.status === 'gone') {
+        forget(booking);
+        showDialog('Bokningen finns inte längre', [summary, 'QT Kund visar den inte, så den togs bort ur listan.'], booking.outlet);
+      } else {
+        showDialog('⚠️ Oklart om tiden avbokades', [summary, reply.message, 'Kontrollera i QT Kund.'], booking.outlet);
+      }
+    } catch (error) {
+      showDialog('⚠️ Oklart om tiden avbokades', [summary, 'Kontakten bröts.', 'Kontrollera i QT Kund.'], booking.outlet);
+    } finally {
+      working = false;
+      $('status').textContent = '';
+      render();
+    }
+  }
+
+  async function choose(time) {
+    if (working || !selected) return;
+    const outlet = selected;
+    const when = nextOccurrence(time);
+    const summary = `${outlet.name}, avresa ${when.day} ${time} (${when.date})`;
+    working = true;
+    render();
+    $('status').textContent = `Bokar ${summary} ...`;
+    try {
+      const reply = await call('book', outlet, when.date, time);
+      if (!reply.ok) {
+        showDialog('❌ Tiden bokades inte', [summary, reply.error], outlet);
+      } else if (reply.status === 'booked') {
+        store.set('mv-bookings', [...readBookings(), {
+          key: `${outlet.id} ${when.date} ${time} ${Date.now()}`,
+          outlet,
+          date: when.date,
+          time,
+          occasionId: reply.occasionId,
+        }]);
+        // Frågan om favorit kommer efter bekräftelsen, så att den inte skymmer den.
+        const ask = countBooking(outlet.number);
+        showDialog('✅ Tiden är bokad', [
+          summary,
+          outlet.area,
+          reply.cost && `Kostnad: ${reply.cost}`,
+          reply.message && `Systemets svar: ${reply.message}`,
+        ], outlet, [['OK', ask ? () => askFavorite(outlet) : null, 'primary']]);
+      } else {
+        showDialog('⚠️ Oklart om tiden bokades', [summary, reply.message, 'Kontrollera innan du försöker igen.'], outlet);
+      }
+    } catch (error) {
+      // Anropet till Google bröts: bokningen kan ha hunnit gå igenom.
+      showDialog('⚠️ Oklart om tiden bokades', [summary, 'Kontakten bröts.', 'Kontrollera innan du försöker igen.'], outlet);
+    } finally {
+      working = false;
+      $('status').textContent = '';
+      render();
+    }
+  }
+
+  $('login').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (working) return;
+    working = true;
+    $('status').textContent = 'Loggar in ...';
+    try {
+      const reply = await run('login', $('username').value, $('password').value);
+      // Fältet töms först vid utloggning, så att lösenordshanteraren hinner se vad som skrevs.
+      if (reply.ok) {
+        store.set('mv-jar', reply.jar);
+        showView(true);
+        $('status').textContent = reply.remembered ? ''
+          : 'Obs: "Kom ihåg mig" verkar inte fungera härifrån, så du får logga in igen när sessionen går ut.';
+      } else {
+        $('status').textContent = reply.error;
+      }
+    } catch (error) {
+      $('status').textContent = 'Kontakten bröts. Försök igen.';
+    } finally {
+      working = false;
+      render();
+    }
+  });
+
+  $('search').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const number = $('number').value.replace(/\D/g, '');
+    if (!number || working) return;
+    $('number').blur();
+    working = true;
+    selected = null;
+    render();
+    // Knappen visar att sökningen pågår, så ingen extra rad behövs.
+    $('status').textContent = '';
+    $('search-button').textContent = 'Söker...';
+    $('search-button').disabled = true;
+    try {
+      const reply = await call('search', number);
+      if (!reply.ok) {
+        $('status').textContent = reply.error;
+      } else {
+        selected = reply.outlet && { ...reply.outlet, number };
+        if (selected) store.set('mv-number', number);
+        $('status').textContent = selected ? '' : `Hittar ingen stolpe med nummer ${number}.`;
+      }
+    } catch (error) {
+      $('status').textContent = 'Kontakten bröts. Försök igen.';
+    } finally {
+      working = false;
+      $('search-button').textContent = 'Sök';
+      $('search-button').disabled = false;
+      render();
+    }
+  });
+
+  // Ändrat nummer: den gamla stolpen får inte kunna bokas av misstag.
+  $('number').addEventListener('input', () => {
+    selected = null;
+    render();
+  });
+
+  $('add').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const time = $('time').value.slice(0, 5);
+    if (!time) return;
+    $('time').value = '';
+    writePresets([...readPresets(), time]);
+  });
+
+  $('remove').addEventListener('click', () => {
+    removing = !removing;
+    render();
+  });
+
+  $('book-custom').addEventListener('click', () => {
+    const time = $('time').value.slice(0, 5);
+    if (!time) {
+      $('status').textContent = 'Välj en tid först.';
+      $('status').scrollIntoView({ block: 'center' });
+      return;
+    }
+    choose(time);
+  });
+
+  // Så fort något i Anpassad tid markeras avslutas raderingsläget.
+  const stopRemoving = () => {
+    if (!removing) return;
+    removing = false;
+    render();
+  };
+  $('custom').addEventListener('focusin', stopRemoving);
+  $('custom').addEventListener('pointerdown', stopRemoving);
+
+  $('logout').addEventListener('click', () => {
+    store.set('mv-jar', null);
+    selected = null;
+    $('password').value = '';
+    $('status').textContent = '';
+    render();
+    showView(false);
+  });
+
+  // Visa bara stegen för den telefon som används. På en dator visas inget.
+  // En iPad utger sig för att vara en Mac, men har pekskärm.
+  const agent = navigator.userAgent;
+  const platform = /Android/i.test(agent) ? 'android'
+    : /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1) ? 'ios'
+    : null;
+  if (platform) {
+    $('install').hidden = false;
+    $(`install-${platform}`).hidden = false;
+  }
+
+  $('number').value = store.get('mv-number') || '';
+  render();
+  showView(!!store.get('mv-jar'));
+})();
+</script>
+</body>
+</html>
