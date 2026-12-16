@@ -52,6 +52,8 @@
   #box p { margin: 8px 0; }
   #box button, #box a { display: block; width: 100%; margin-top: 12px; text-align: center; }
   #box a { color: #1558d6; padding: 10px; }
+  #inapp { position: fixed; inset: 0; z-index: 1; overflow-y: auto; background: #f2f2f2; padding: 24px 16px; }
+  #inapp button { display: block; width: 100%; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -113,6 +115,18 @@
   </details>
 
   <div id="dialog" hidden><div id="box" role="alertdialog"></div></div>
+
+  <div id="inapp" hidden>
+    <h2>Öppna i din webbläsare</h2>
+    <p>Du har öppnat appen i en annan apps inbyggda webbläsare. För att inloggningen ska sparas och appen gå att lägga på hemskärmen behöver du öppna den i din vanliga webbläsare.</p>
+    <button id="inapp-open" class="primary" hidden>Öppna i webbläsaren</button>
+    <ol>
+      <li>Tryck på menyknappen <strong id="inapp-menu"></strong> uppe i hörnet.</li>
+      <li>Välj <strong id="inapp-choice"></strong> eller <strong>Öppna i webbläsare</strong>.</li>
+    </ol>
+    <button id="inapp-copy">Kopiera länken</button>
+    <button id="inapp-dismiss">Fortsätt ändå</button>
+  </div>
 
 <script>
 (function () {
@@ -641,6 +655,51 @@
     $('install').hidden = false;
     $(`install-${platform}`).hidden = false;
   }
+
+  // Appars inbyggda webbläsare, till exempel när länken öppnas från ett meddelande.
+  // Samma lösning som i FotoBingo: kända appar och Androids webbvy känns igen på user agent.
+  const IN_APP = ['FBAN', 'FBAV', 'FB_IAB', 'Messenger', 'Instagram', 'Line/', 'Twitter', 'Snapchat',
+    'MicroMessenger', 'musical_ly', 'BytedanceWebview', 'TikTok', 'Pinterest', 'LinkedInApp', 'GSA/'];
+
+  // Ber Android öppna sidan i standardwebbläsaren. Går inte på iPhone.
+  function openInBrowser() {
+    const { host, pathname, search, href } = location;
+    location.href = `intent://${host}${pathname}${search}#Intent;scheme=https;S.browser_fallback_url=${encodeURIComponent(href)};end`;
+  }
+
+  // Flaggor som gäller så länge fliken är öppen.
+  const once = {
+    has(key) { try { return !!sessionStorage.getItem(key); } catch (error) { return false; } },
+    set(key) { try { sessionStorage.setItem(key, '1'); } catch (error) { /* lagringen är avstängd */ } },
+  };
+
+  const android = platform === 'android';
+  const knownApp = IN_APP.some((signature) => agent.includes(signature));
+  if ((knownApp || (android && /; wv\)/.test(agent))) && !once.has('mv-inapp-dismissed')) {
+    $('inapp-menu').textContent = android ? '⋮' : '•••';
+    $('inapp-choice').textContent = android ? 'Öppna i Chrome' : 'Öppna i Safari';
+    // Knappen erbjuds även i en okänd webbvy, eftersom sms-appar inte säger vad de heter.
+    $('inapp-open').hidden = !android;
+    $('inapp').hidden = false;
+    // Av sig själv görs försöket bara för kända appar: en okänd webbvy kan visa en felsida.
+    if (android && knownApp && !once.has('mv-inapp-autotried')) {
+      once.set('mv-inapp-autotried');
+      openInBrowser();
+    }
+  }
+  $('inapp-open').addEventListener('click', openInBrowser);
+  $('inapp-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      $('inapp-copy').textContent = '✓ Länken är kopierad';
+    } catch (error) {
+      $('inapp-copy').textContent = location.href; // går inte att kopiera: visa den i stället
+    }
+  });
+  $('inapp-dismiss').addEventListener('click', () => {
+    once.set('mv-inapp-dismissed');
+    $('inapp').hidden = true;
+  });
 
   // En tid kan bli förlupen medan appen står öppen eller ligger i bakgrunden.
   setInterval(renderBookings, 30000);
