@@ -27,7 +27,6 @@
   #presets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
   #presets button { min-height: 72px; font-size: 24px; }
   #presets.removing button { background: #b3261e; color: #fff; }
-  .warning { color: #b3261e; font-weight: 600; }
   #remove { margin-bottom: 16px; }
   #favorites { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   #favorites:empty { display: none; }
@@ -236,7 +235,8 @@
     card.hidden = !selected;
     if (selected) {
       card.replaceChildren(element('h2', selected.name), element('div', selected.area));
-      if (selected.busy) card.append(element('p', 'Uttaget är upptaget just nu.', 'warning'));
+      // Bara en upplysning: QT Kund tar emot en ny tid även medan strömmen håller på att stängas av.
+      if (selected.busy) card.append(element('p', 'QT Kund visar uttaget som upptaget. Du kan boka ändå.'));
       const { number, name } = selected;
       const saved = readFavorites().some((f) => f.number === number);
       const favorite = element('button', saved ? '★ Ta bort favorit' : '☆ Lägg till favorit');
