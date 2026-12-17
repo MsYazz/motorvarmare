@@ -536,7 +536,7 @@
       if (expired) row.append(element('span', 'Passerad', 'expired'));
 
       // +1 och +2 räknas från den bokade avresan, och kräver att den nya tiden inte har passerat.
-      // Pennan ändrar till valfri tid. Krysset avbokar, och går inte att trycka på när tiden är förlupen.
+      // Pennan ändrar till valfri tid. Krysset avbokar, eller tar bort en passerad tid ur listan.
       const buttons = element('div', '', 'buttons');
       buttons.append(...[1, 2].map((hours) => {
         const later = departure(booking);
@@ -545,7 +545,7 @@
           () => extend(booking, dateOf(later), timeOf(later)), !(later > new Date()));
       }),
       action(icon('pencil'), 'Ändra tiden', () => askExtend(booking)),
-      action(icon('cross'), 'Avboka', () => askCancel(booking), expired));
+      action(icon('cross'), expired ? 'Ta bort' : 'Avboka', () => askCancel(booking)));
 
       row.append(buttons, qtLink(booking.outlet));
       return row;
@@ -578,6 +578,14 @@
 
   function askCancel(booking) {
     if (working) return;
+    // En passerad tid har inget att skydda: den försvinner direkt. Ligger den kvar i QT Kund tas den
+    // bort där också, så att den inte kommer tillbaka när bokningarna hämtas.
+    if (isExpired(booking)) {
+      forget(booking);
+      render();
+      if (booking.occasionId) call('cancel', booking.outlet, booking.occasionId).catch(() => {});
+      return;
+    }
     if (!booking.occasionId) {
       showDialog('Kan inte avboka här', [describe(booking), 'Appen fick inget id för bokningen. Avboka i QT Kund.'],
         booking.outlet, [['Stäng', null, 'primary'], ['Ta bort ur listan', () => { forget(booking); render(); }]]);
