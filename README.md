@@ -19,7 +19,7 @@ Sidan anropar Apps Script med `POST`. Skriptet loggar in mot QT Kund, söker sto
 QT Kund tillåter en tillfällig tid per stolpe och användare, men kontrollerar det bara på sidan.
 Skriptet följer samma regel: finns en tid redan frågar appen innan den tas bort och den nya bokas.
 
-*Hämta mina bokningar* går igenom alla stolpar, 20 åt gången, och tar de rader som har ett kryss. En tid
+Uppdateringsikonen vid *Mina bokade tider* går igenom alla stolpar, 20 åt gången, och tar de rader som har ett kryss. En tid
 flera dagar fram syns inte på stolpens status när ingen kabel är inkopplad, så det räcker inte att titta
 på de upptagna. En hämtning är drygt 200 anrop mot Googles dagskvot för hela skriptet.
 

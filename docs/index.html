@@ -52,7 +52,10 @@
   .booking { border-top: 1px solid #ddd; padding: 12px 0; }
   .booking .buttons { display: flex; gap: 8px; margin: 8px 0; }
   .buttons button { flex: 1; padding: 0; }
-  .buttons svg { width: 26px; height: 26px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .heading h2 { margin: 0; }
+  .heading button { flex: none; width: 52px; padding: 0; }
+  .buttons svg, .heading svg {width: 26px; height: 26px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .expired { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #fbe3b3; }
   #box input { display: block; width: 100%; min-height: 52px; margin-top: 12px; }
   a { color: #1558d6; }
@@ -100,9 +103,12 @@
       </div>
     </div>
     <div class="card">
-      <h2>Mina bokade tider</h2>
+      <div class="heading">
+        <h2>Mina bokade tider</h2>
+        <button type="button" id="fetch"></button>
+      </div>
+      <p id="progress" role="status" hidden></p>
       <div id="bookings"></div>
-      <button id="fetch">Hämta mina bokningar</button>
     </div>
   </div>
 
@@ -291,8 +297,14 @@
     }
     renderFavorites();
     renderPresets();
-    $('fetch').disabled = working && !fetching; // under hämtningen är knappen stoppknapp
-    $('fetch').textContent = fetching ? fetchProgress : 'Hämta mina bokningar';
+    // Uppdateringsikonen hämtar bokningarna från QT Kund. Under hämtningen är den en stoppknapp.
+    const fetchLabel = fetching ? 'Stoppa hämtningen' : 'Hämta mina bokningar';
+    $('fetch').disabled = working && !fetching;
+    $('fetch').replaceChildren(icon(fetching ? 'cross' : 'refresh'));
+    $('fetch').setAttribute('aria-label', fetchLabel);
+    $('fetch').title = fetchLabel;
+    $('progress').hidden = !fetching;
+    $('progress').textContent = fetching ? fetchProgress : '';
     $('hint').textContent = mode === 'edit' ? 'Tryck på det snabbval som ska ändras.'
       : mode === 'remove' ? 'Tryck på det snabbval som ska bort.'
       : selected ? 'Tryck på avresetid för att boka direkt:' : 'Sök först fram din stolpe.';
@@ -475,7 +487,7 @@
           if (!reply.ok) throw new Error(reply.error);
           found += mergeBookings(batch, reply.bookings);
           searched += batch.length;
-          fetchProgress = `Stoppa (${searched} av ${total} genomsökta)`;
+          fetchProgress = `${searched} av ${total} stolpar genomsökta`;
           render();
         }
       } catch (error) {
@@ -496,6 +508,7 @@
   const ICONS = {
     pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
     cross: 'M6 6l12 12M18 6L6 18',
+    refresh: 'M20 4v6h-6M19.5 15a8 8 0 1 1-1.9-8.3L20 10',
     plus: 'M12 5v14M5 12h14',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
     check: 'M5 13l4 4L19 7',
