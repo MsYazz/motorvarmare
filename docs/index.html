@@ -32,8 +32,8 @@
   #presets.remove button:not(.custom), #preset-remove.active { background: #b3261e; color: #fff; }
   #preset-tools { display: flex; gap: 8px; }
   #hint { margin-top: 0; }
-  /* I mobilen ligger sökrutan och favoriterna längst ned, där tummen når, när inget är bokat. Luften under
-     sidan är lika hög som listen, så att inget döljs bakom den. Mobil: pekskärm och smal skärm. */
+  /* I mobilen ligger sökrutan och favoriterna längst ned, där tummen når, när inget är bokat eller sökt.
+     Luften under sidan är lika hög som listen, så att inget döljs bakom den. Mobil: pekskärm och smal skärm. */
   @media (pointer: coarse) and (max-width: 600px) {
     body.search-below { padding-bottom: calc(var(--dock-height, 76px) + 16px); }
     body.search-below #dock { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column-reverse; gap: 6px; padding: 12px 16px; background: #fff; box-shadow: 0 -2px 8px #0003; }
@@ -146,6 +146,7 @@
   const DEFAULT_PRESETS = ['12:00', '17:00'];
   let selected = null;
   let working = false;
+  let searching = false;
   let mode = null; // vad ett tryck på ett snabbval gör: boka (null), 'edit' eller 'remove'
 
   // Lagringen kan vara avstängd i webbläsaren. Då fungerar appen ändå, men glömmer allt.
@@ -513,7 +514,12 @@
 
   function renderBookings() {
     const bookings = readBookings();
-    document.body.classList.toggle('search-below', !bookings.some((b) => !isExpired(b)));
+    // Sökrutan ligger längst ned när det varken finns en bokad tid eller ett sökresultat. Med ett resultat
+    // går den upp, så att snabbvalen hamnar närmare tummen. Medan en skriver eller söker står den kvar
+    // där den är, så att den inte hoppar undan.
+    if (selected || (!searching && document.activeElement !== $('number'))) {
+      document.body.classList.toggle('search-below', !selected && !bookings.some((b) => !isExpired(b)));
+    }
     $('bookings').replaceChildren(...bookings.map((booking) => {
       const expired = isExpired(booking);
       const action = (content, label, onClick, unavailable) => {
@@ -775,6 +781,7 @@
     if (!number || working) return;
     $('number').blur();
     working = true;
+    searching = true;
     selected = null;
     render();
     // Knappen visar att sökningen pågår, så ingen extra rad behövs.
@@ -793,6 +800,7 @@
       $('status').textContent = 'Kontakten bröts. Försök igen.';
     } finally {
       working = false;
+      searching = false;
       $('search-button').textContent = 'Sök';
       $('search-button').disabled = false;
       render();
