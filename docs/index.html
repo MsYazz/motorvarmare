@@ -73,7 +73,7 @@
 
   <div id="main" hidden>
     <form id="search">
-      <input id="number" inputmode="numeric" pattern="[0-9]*" placeholder="Stolpens nummer" aria-label="Stolpens nummer">
+      <input id="number" inputmode="numeric" pattern="[0-9]*" placeholder="Stolpens nummer" aria-label="Stolpens nummer" autocomplete="off">
       <button id="search-button" class="primary">Sök</button>
     </form>
     <div id="favorites" aria-label="Favoritstolpar"></div>
@@ -765,7 +765,6 @@
         $('status').textContent = reply.error;
       } else {
         selected = reply.outlet && { ...reply.outlet, number };
-        if (selected) store.set('mv-number', number);
         $('status').textContent = selected ? '' : `Hittar ingen stolpe med nummer ${number}.`;
       }
     } catch (error) {
@@ -881,7 +880,6 @@
   setInterval(renderBookings, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) renderBookings(); });
 
-  $('number').value = store.get('mv-number') || '';
   render();
   showView(!!store.get('mv-jar'));
 })();
