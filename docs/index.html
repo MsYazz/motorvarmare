@@ -52,10 +52,13 @@
   .booking { border-top: 1px solid #ddd; padding: 12px 0; }
   .booking .buttons { display: flex; gap: 8px; margin: 8px 0; }
   .buttons button { flex: 1; padding: 0; }
-  .heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .heading h2 { margin: 0; }
-  .heading button { flex: none; width: 52px; padding: 0; }
-  .buttons svg, .heading svg {width: 26px; height: 26px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .heading { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
+  .heading h2 { margin: 0 auto 0 0; }
+  /* Bara en ikon, men med en yta som går att träffa med tummen. */
+  .heading button { flex: none; width: 40px; min-height: 40px; padding: 0; background: none; color: #555; }
+  .buttons svg, .heading svg { width: 26px; height: 26px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .heading svg { width: 20px; height: 20px; }
+  #progress { color: #777; font-size: 15px; }
   .expired { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #fbe3b3; }
   #box input { display: block; width: 100%; min-height: 52px; margin-top: 12px; }
   a { color: #1558d6; }
@@ -105,9 +108,9 @@
     <div class="card">
       <div class="heading">
         <h2>Mina bokade tider</h2>
+        <span id="progress" role="status"></span>
         <button type="button" id="fetch"></button>
       </div>
-      <p id="progress" role="status" hidden></p>
       <div id="bookings"></div>
     </div>
   </div>
@@ -303,7 +306,6 @@
     $('fetch').replaceChildren(icon(fetching ? 'cross' : 'refresh'));
     $('fetch').setAttribute('aria-label', fetchLabel);
     $('fetch').title = fetchLabel;
-    $('progress').hidden = !fetching;
     $('progress').textContent = fetching ? fetchProgress : '';
     $('hint').textContent = mode === 'edit' ? 'Tryck på det snabbval som ska ändras.'
       : mode === 'remove' ? 'Tryck på det snabbval som ska bort.'
@@ -457,14 +459,15 @@
   }
 
   async function fetchBookings() {
-    await whileWorking('Hämtar bokningar ...', async () => {
+    // Ingen statusrad överst: räknaren vid krysset räcker.
+    await whileWorking('', async () => {
       // Ett avbrutet anrop görs om en gång. Att läsa två gånger ändrar ingenting.
       const read = async (name, ...args) => {
         try { return await call(name, ...args); } catch (error) { return call(name, ...args); }
       };
       fetching = true;
       stopFetching = false;
-      fetchProgress = 'Hämtar stolparna ...';
+      fetchProgress = '';
       render();
       let searched = 0;
       let total = 0;
@@ -480,6 +483,8 @@
         const outlets = list.outlets.map((o) => ({ ...o, number: (/\d+$/.exec(o.name) || [''])[0] }));
         outlets.sort((a, b) => Number(mine.has(b.number)) - Number(mine.has(a.number)));
         total = outlets.length;
+        fetchProgress = `0/${total}`;
+        render();
 
         while (searched < total && !stopFetching) {
           const batch = outlets.slice(searched, searched + BOOKINGS_PER_CALL);
@@ -487,7 +492,7 @@
           if (!reply.ok) throw new Error(reply.error);
           found += mergeBookings(batch, reply.bookings);
           searched += batch.length;
-          fetchProgress = `${searched} av ${total} stolpar genomsökta`;
+          fetchProgress = `${searched}/${total}`;
           render();
         }
       } catch (error) {
@@ -850,7 +855,7 @@
   $('fetch').addEventListener('click', () => {
     if (!fetching) return askFetch();
     stopFetching = true;
-    fetchProgress = 'Stoppar ...';
+    fetchProgress = 'Stoppar';
     render();
   });
 
