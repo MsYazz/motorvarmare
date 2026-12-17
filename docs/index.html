@@ -625,6 +625,9 @@
         forgetWhere((b) => (b.outlet.id === outlet.id && !(b.date && isExpired(b)))
           || (changing && b.key === changing.key));
         addBooking(outlet, date, time, reply.occasionId);
+        // Klart med stolpen: nästa sökning börjar från ett tomt fält.
+        selected = null;
+        $('number').value = '';
         showDialog(removed.length || changing ? '✅ Tiden är ändrad' : '✅ Tiden är bokad', [
           summary,
           outlet.area,
