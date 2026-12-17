@@ -24,10 +24,12 @@
   form.stacked { flex-direction: column; }
   input { flex: 1; min-width: 0; border: 1px solid #999; padding: 0 12px; background: #fff; color: #111; }
   .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-  #presets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+  #presets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  #presets:empty { display: none; }
   #presets button { min-height: 72px; font-size: 24px; }
-  #presets.removing button { background: #b3261e; color: #fff; }
-  #remove { margin-bottom: 16px; }
+  #presets.edit button, #preset-edit.active { background: #1558d6; color: #fff; }
+  #presets.remove button, #preset-remove.active { background: #b3261e; color: #fff; }
+  #preset-tools { display: flex; gap: 8px; padding: 8px; }
   #favorites { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   #favorites:empty { display: none; }
   #favorites .current { outline: 3px solid #1e8e3e; }
@@ -36,9 +38,9 @@
   details h3 { font-size: 17px; margin: 16px 0 4px; }
   details ol { margin: 0; padding-left: 22px; }
   details li { margin: 6px 0; }
-  #add { flex-wrap: wrap; margin-bottom: 0; }
-  #add input { flex-basis: 100%; min-height: 52px; }
-  #add button { flex: 1; }
+  #custom-form { flex-wrap: wrap; margin-bottom: 0; }
+  #custom-form input { flex-basis: 100%; min-height: 52px; }
+  #custom-form button { flex: 1; }
   .booking { border-top: 1px solid #ddd; padding: 12px 0; }
   .booking .buttons { display: flex; gap: 8px; margin: 8px 0; }
   .buttons button { flex: 1; padding: 0; }
@@ -80,7 +82,11 @@
     <div id="outlet" class="card" hidden></div>
     <p id="hint"></p>
     <div id="presets"></div>
-    <button id="remove">Ta bort snabbval</button>
+    <div id="preset-tools" class="card buttons" role="group" aria-label="Hantera snabbval">
+      <button type="button" id="preset-add"></button>
+      <button type="button" id="preset-edit"></button>
+      <button type="button" id="preset-remove"></button>
+    </div>
     <div class="card">
       <h2>Mina bokade tider</h2>
       <div id="bookings"></div>
@@ -88,10 +94,9 @@
     </div>
     <div class="card" id="custom">
       <h2>Anpassad tid</h2>
-      <form id="add">
+      <form id="custom-form">
         <input id="time" type="time" aria-label="Anpassad avresetid">
         <button type="button" id="book-custom" class="primary">Boka</button>
-        <button>+ Lägg till snabbval</button>
       </form>
     </div>
   </div>
@@ -136,7 +141,7 @@
   const DEFAULT_PRESETS = ['07:00', '16:00'];
   let selected = null;
   let working = false;
-  let removing = false;
+  let mode = null; // vad ett tryck på ett snabbval gör: boka (null), 'edit' eller 'remove'
 
   // Lagringen kan vara avstängd i webbläsaren. Då fungerar appen ändå, men glömmer allt.
   const memory = {};
@@ -271,23 +276,60 @@
       card.append(favorite);
     }
     renderFavorites();
-    $('presets').className = removing ? 'removing' : '';
-    $('presets').replaceChildren(...readPresets().map((time) => {
-      const button = element('button', removing ? `Ta bort ${time}` : time, removing ? '' : 'primary');
-      button.disabled = working || (!removing && !selected);
+    renderPresets();
+    $('book-custom').disabled = working || !selected;
+    $('fetch').disabled = working && !fetching; // under hämtningen är knappen stoppknapp
+    $('fetch').textContent = fetching ? fetchProgress : 'Hämta mina bokningar';
+    $('hint').textContent = mode === 'edit' ? 'Tryck på det snabbval som ska ändras.'
+      : mode === 'remove' ? 'Tryck på det snabbval som ska bort.'
+      : selected ? 'Tryck på avresetid för att boka direkt:' : 'Sök först fram din stolpe.';
+    renderBookings();
+  }
+
+  // Snabbvalen och raden under dem: lägg till, ändra och ta bort.
+  function renderPresets() {
+    const presets = readPresets();
+    if (!presets.length) mode = null;
+    $('presets').className = mode || '';
+    $('presets').replaceChildren(...presets.map((time) => {
+      const label = mode === 'edit' ? `Ändra ${time}` : mode === 'remove' ? `Ta bort ${time}` : time;
+      const button = element('button', label, mode ? '' : 'primary');
+      button.disabled = !mode && (working || !selected);
       button.addEventListener('click', () => {
-        if (removing) writePresets(readPresets().filter((t) => t !== time));
+        if (mode === 'edit') askPreset(time);
+        else if (mode === 'remove') writePresets(readPresets().filter((t) => t !== time));
         else choose(time);
       });
       return button;
     }));
-    $('remove').textContent = removing ? 'Klar' : 'Ta bort snabbval';
-    $('book-custom').disabled = working || !selected;
-    $('fetch').disabled = working && !fetching; // under hämtningen är knappen stoppknapp
-    $('fetch').textContent = fetching ? fetchProgress : 'Hämta mina bokningar';
-    $('hint').textContent = removing ? 'Tryck på den tid som ska bort.'
-      : selected ? 'Tryck på avresetid för att boka direkt:' : 'Sök först fram din stolpe.';
-    renderBookings();
+    const tool = (id, name, label, active) => {
+      const button = $(id);
+      button.replaceChildren(icon(active ? 'check' : name));
+      button.setAttribute('aria-label', active ? 'Klar' : label);
+      button.title = active ? 'Klar' : label;
+      button.classList.toggle('active', !!active);
+    };
+    tool('preset-add', 'plus', 'Lägg till snabbval');
+    tool('preset-edit', 'pencil', 'Ändra snabbval', mode === 'edit');
+    tool('preset-remove', 'trash', 'Ta bort snabbval', mode === 'remove');
+    $('preset-edit').disabled = $('preset-remove').disabled = !presets.length;
+  }
+
+  // Ruta för ett nytt snabbval (utan old) eller för att ändra ett.
+  function askPreset(old, time = old || '', problem = '') {
+    const input = element('input', '');
+    input.type = 'time';
+    input.value = time;
+    input.setAttribute('aria-label', 'Avresetid för snabbvalet');
+    showDialog(old ? 'Ändra snabbval' : 'Nytt snabbval', [problem, input], null, [
+      [old ? 'Spara' : 'Lägg till', () => {
+        const value = input.value.slice(0, 5);
+        if (!value) return askPreset(old, value, 'Välj en tid först.');
+        mode = null;
+        writePresets([...readPresets().filter((t) => t !== old), value]);
+      }, 'primary'],
+      ['Avbryt'],
+    ]);
   }
 
   function qtLink(outlet) {
@@ -421,7 +463,13 @@
   }
 
   // Ikoner som ritas i sidan, så att de ser likadana ut på alla telefoner.
-  const ICONS = { pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3', cross: 'M6 6l12 12M18 6L6 18' };
+  const ICONS = {
+    pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
+    cross: 'M6 6l12 12M18 6L6 18',
+    plus: 'M12 5v14M5 12h14',
+    trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+    check: 'M5 13l4 4L19 7',
+  };
 
   function icon(name) {
     const namespace = 'http://www.w3.org/2000/svg';
@@ -724,18 +772,19 @@
     render();
   });
 
-  $('add').addEventListener('submit', (event) => {
-    event.preventDefault();
-    const time = $('time').value.slice(0, 5);
-    if (!time) return;
-    $('time').value = '';
-    writePresets([...readPresets(), time]);
-  });
+  // Enter i tidfältet ska inte göra något: bokningen görs med knappen.
+  $('custom-form').addEventListener('submit', (event) => event.preventDefault());
 
-  $('remove').addEventListener('click', () => {
-    removing = !removing;
+  const setMode = (next) => {
+    mode = next;
     render();
+  };
+  $('preset-add').addEventListener('click', () => {
+    setMode(null);
+    askPreset();
   });
+  $('preset-edit').addEventListener('click', () => setMode(mode === 'edit' ? null : 'edit'));
+  $('preset-remove').addEventListener('click', () => setMode(mode === 'remove' ? null : 'remove'));
 
   $('book-custom').addEventListener('click', () => {
     const time = $('time').value.slice(0, 5);
@@ -747,14 +796,12 @@
     choose(time);
   });
 
-  // Så fort något i Anpassad tid markeras avslutas raderingsläget.
-  const stopRemoving = () => {
-    if (!removing) return;
-    removing = false;
-    render();
+  // Så fort något i Anpassad tid markeras avslutas ändrings- och raderingsläget.
+  const stopMode = () => {
+    if (mode) setMode(null);
   };
-  $('custom').addEventListener('focusin', stopRemoving);
-  $('custom').addEventListener('pointerdown', stopRemoving);
+  $('custom').addEventListener('focusin', stopMode);
+  $('custom').addEventListener('pointerdown', stopMode);
 
   $('fetch').addEventListener('click', () => {
     if (!fetching) return askFetch();
