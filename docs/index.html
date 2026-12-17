@@ -32,9 +32,12 @@
   #presets.remove button:not(.custom), #preset-remove.active { background: #b3261e; color: #fff; }
   #preset-tools { display: flex; gap: 8px; }
   #hint { margin-top: 0; }
-  /* Utan bokad tid ligger sökrutan längst ned, där tummen når. Luften under sidan gör att inget döljs bakom den. */
-  body.search-below { padding-bottom: 96px; }
-  body.search-below #search { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px 16px; background: #fff; box-shadow: 0 -2px 8px #0003; }
+  /* I mobilen ligger sökrutan längst ned, där tummen når, när inget är bokat. Luften under sidan gör att
+     inget döljs bakom den. Mobil: pekskärm och smal skärm. */
+  @media (pointer: coarse) and (max-width: 600px) {
+    body.search-below { padding-bottom: 96px; }
+    body.search-below #search { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px 16px; background: #fff; box-shadow: 0 -2px 8px #0003; }
+  }
   #favorites { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   #favorites:empty { display: none; }
   #favorites .current { outline: 3px solid #1e8e3e; }
