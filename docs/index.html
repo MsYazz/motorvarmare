@@ -59,6 +59,11 @@
   .buttons svg, .heading svg { width: 26px; height: 26px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .heading svg { width: 20px; height: 20px; }
   #progress { color: #777; font-size: 15px; }
+  /* Under hämtningen: ett kryss som stoppar, med en snurrande ring runt. */
+  #fetch.busy { position: relative; }
+  #fetch.busy svg { width: 14px; height: 14px; }
+  #fetch.busy::after { content: ''; position: absolute; inset: 6px; border: 2px solid #ddd; border-top-color: #1e8e3e; border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .expired { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #fbe3b3; }
   #box input { display: block; width: 100%; min-height: 52px; margin-top: 12px; }
   a { color: #1558d6; }
@@ -303,6 +308,7 @@
     // Uppdateringsikonen hämtar bokningarna från QT Kund. Under hämtningen är den en stoppknapp.
     const fetchLabel = fetching ? 'Stoppa hämtningen' : 'Hämta mina bokningar';
     $('fetch').disabled = working && !fetching;
+    $('fetch').classList.toggle('busy', fetching);
     $('fetch').replaceChildren(icon(fetching ? 'cross' : 'refresh'));
     $('fetch').setAttribute('aria-label', fetchLabel);
     $('fetch').title = fetchLabel;
