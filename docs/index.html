@@ -894,7 +894,9 @@
   const platform = /Android/i.test(agent) ? 'android'
     : /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1) ? 'ios'
     : null;
-  if (platform) {
+  // Körs appen redan från hemskärmen behövs ingen instruktion. Äldre iPhone säger det med standalone.
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (platform && !installed) {
     $('install').hidden = false;
     $(`install-${platform}`).hidden = false;
   }
