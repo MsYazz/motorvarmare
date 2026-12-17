@@ -369,8 +369,8 @@
     return link;
   }
 
-  // Appens egen lista över det som bokats härifrån. En passerad avresa ligger kvar som
-  // förlupen resten av det dygnet och tas bort när ett nytt har börjat.
+  // Appens egen lista över det som bokats härifrån. En passerad avresa ligger kvar, märkt som
+  // passerad, resten av det dygnet och tas bort när ett nytt har börjat.
   // En hämtad bokning vars datum inte gick att läsa har tomt datum, och ligger kvar.
   const readBookings = () => (store.get('mv-bookings') || [])
     .filter((b) => !b.date || b.date >= dateOf(new Date()))
@@ -527,7 +527,7 @@
       };
       const row = element('div', '', 'booking');
       row.append(element('strong', describe(booking)));
-      if (expired) row.append(element('span', 'Förlupen', 'expired'));
+      if (expired) row.append(element('span', 'Passerad', 'expired'));
 
       // +1 och +2 räknas från den bokade avresan, och kräver att den nya tiden inte har passerat.
       // Pennan ändrar till valfri tid. Krysset avbokar, och går inte att trycka på när tiden är förlupen.
