@@ -177,6 +177,14 @@
     $('logout').hidden = !loggedIn;
   }
 
+  // Utan bokad tid är nästa steg att söka en stolpe, så markören ställs i sökfältet.
+  // Telefonens webbläsare avgör själv om tangentbordet då också kommer upp.
+  function focusSearch() {
+    if ($('main').hidden || !$('inapp').hidden || !$('dialog').hidden || working || selected) return;
+    if (readBookings().some((b) => !isExpired(b))) return;
+    $('number').focus();
+  }
+
   const element = (tag, text, className) => {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -744,6 +752,7 @@
     } finally {
       working = false;
       render();
+      focusSearch();
     }
   });
 
@@ -878,10 +887,16 @@
 
   // En tid kan bli förlupen medan appen står öppen eller ligger i bakgrunden.
   setInterval(renderBookings, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) renderBookings(); });
+  // Att ta fram appen igen räknas också som att öppna den.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    renderBookings();
+    focusSearch();
+  });
 
   render();
   showView(!!store.get('mv-jar'));
+  focusSearch();
 })();
 </script>
 </body>
