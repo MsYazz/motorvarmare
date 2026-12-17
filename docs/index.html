@@ -2,7 +2,8 @@
 <html lang="sv">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- resizes-content: sökrutan längst ned ska hamna ovanför tangentbordet, inte bakom det. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <title>Motorvärmare</title>
 <meta name="theme-color" content="#1e8e3e">
@@ -31,6 +32,9 @@
   #presets.remove button:not(.custom), #preset-remove.active { background: #b3261e; color: #fff; }
   #preset-tools { display: flex; gap: 8px; }
   #hint { margin-top: 0; }
+  /* Utan bokad tid ligger sökrutan längst ned, där tummen når. Luften under sidan gör att inget döljs bakom den. */
+  body.search-below { padding-bottom: 96px; }
+  body.search-below #search { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px 16px; background: #fff; box-shadow: 0 -2px 8px #0003; }
   #favorites { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   #favorites:empty { display: none; }
   #favorites .current { outline: 3px solid #1e8e3e; }
@@ -501,6 +505,7 @@
 
   function renderBookings() {
     const bookings = readBookings();
+    document.body.classList.toggle('search-below', !bookings.some((b) => !isExpired(b)));
     $('bookings').replaceChildren(...bookings.map((booking) => {
       const expired = isExpired(booking);
       const action = (content, label, onClick, unavailable) => {
@@ -783,6 +788,8 @@
       $('search-button').textContent = 'Sök';
       $('search-button').disabled = false;
       render();
+      // Sökrutan kan ligga längst ned, så resultatet visas uppifrån.
+      window.scrollTo(0, 0);
     }
   });
 
