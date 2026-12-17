@@ -458,6 +458,23 @@
     ], null, [['Hämta', fetchBookings, 'primary'], ['Avbryt']]);
   }
 
+  // Skärmen hålls tänd medan en hämtning pågår, så att telefonen inte somnar mitt i den. Kan
+  // webbläsaren inte det, eller säger nej (till exempel vid lågt batteri), hämtas det ändå.
+  let screenLock = null;
+
+  async function keepScreenOn() {
+    if (!fetching || !navigator.wakeLock) return;
+    try {
+      screenLock = await navigator.wakeLock.request('screen');
+      if (!fetching) releaseScreen(); // hämtningen hann bli klar
+    } catch (error) { /* se ovan */ }
+  }
+
+  function releaseScreen() {
+    if (screenLock) screenLock.release().catch(() => {});
+    screenLock = null;
+  }
+
   async function fetchBookings() {
     // Ingen statusrad överst: räknaren vid krysset räcker.
     await whileWorking('', async () => {
@@ -469,6 +486,7 @@
       stopFetching = false;
       fetchProgress = '';
       render();
+      keepScreenOn();
       let searched = 0;
       let total = 0;
       let found = 0;
@@ -499,6 +517,7 @@
         problem = error instanceof TypeError ? 'Kontakten bröts.' : error.message;
       } finally {
         fetching = false;
+        releaseScreen();
       }
 
       if (!problem && !store.get('mv-jar')) return; // utloggad under tiden: ingen ruta
@@ -945,6 +964,7 @@
     if (document.hidden) return;
     renderBookings();
     focusSearch();
+    keepScreenOn(); // webbläsaren släpper spärren när appen läggs i bakgrunden
   });
 
   render();
