@@ -119,7 +119,10 @@ function bookings(jar, outlets) {
   });
 }
 
-function book(jar, outlet, date, time) {
+// QT Kund tillåter en tid per uttag och användare, men kontrollerar det bara på sidan. Därför
+// görs det här: finns en tid som användaren inte har godkänt att ta bort rörs ingenting.
+// replace: id för de tider på uttaget som får tas bort.
+function book(jar, outlet, date, time, replace) {
   return respond_(jar, function (cookies) {
     if (!/^\d+$/.test(outlet.id) || !/^\d+$/.test(outlet.group) ||
         !/^\d{4}-\d\d-\d\d$/.test(date) || !/^\d\d:\d\d$/.test(time)) {
@@ -128,7 +131,12 @@ function book(jar, outlet, date, time) {
     const path = './?p=outletheat&group=' + outlet.group + '&outlet=' + outlet.id;
 
     // Sidan hämtas först: det förnyar sessionen och visar vad som redan är bokat.
-    const before = occasions_(page_(cookies, path));
+    const existing = occasionRows_(page_(cookies, path));
+    const agreed = [].concat(replace || []).map(String);
+    if (existing.some(function (row) { return agreed.indexOf(row.occasionId) === -1; })) {
+      return { status: 'occupied', existing: existing, message: 'Det finns redan en tid på uttaget.' };
+    }
+    const before = existing.map(function (row) { return row.occasionId; });
 
     const modal = api_(cookies, 'occasion-new-modal&outlet_id=' + outlet.id);
     const form = String(modal.html || '');
@@ -144,6 +152,24 @@ function book(jar, outlet, date, time) {
     if (balance.error) throw new UserError_(text_(balance.error));
     if (balance.balance_low) throw new UserError_(text_(balance.message || 'Saldot räcker inte.'));
 
+    // Allt som kan stoppa bokningen är kontrollerat. Först nu tas de gamla tiderna bort.
+    // removed skickas med i varje svar härifrån, så att appen vet vad som är borta.
+    const removed = [];
+    const answer = function (reply) { return Object.assign({ removed: removed }, reply); };
+    for (let i = 0; i < existing.length; i++) {
+      let gone;
+      try {
+        gone = api_(cookies, 'occasion-delete', { id: existing[i].occasionId });
+      } catch (error) {
+        gone = {};
+      }
+      if (!gone.success) {
+        return answer({ status: 'failed', message: 'Den gamla tiden gick inte att ta bort' +
+          (gone.error ? ': ' + text_(gone.error) : '.') + ' Ingen ny tid har bokats.' });
+      }
+      removed.push(existing[i]);
+    }
+
     let result;
     try {
       result = api_(cookies, 'occasion-save', {
@@ -152,10 +178,10 @@ function book(jar, outlet, date, time) {
         occasion_stop_time: time,
       });
     } catch (error) {
-      return { status: 'unknown', message: 'Svaret från qtkund gick inte att läsa.' };
+      return answer({ status: 'unknown', message: 'Svaret från qtkund gick inte att läsa.' });
     }
-    if (result.error) throw new UserError_(text_(result.error));
-    if (!result.success) return { status: 'unknown', message: 'Systemet bekräftade inte bokningen.' };
+    if (result.error) return answer({ status: 'failed', message: text_(result.error) });
+    if (!result.success) return answer({ status: 'unknown', message: 'Systemet bekräftade inte bokningen.' });
 
     // Bokningens id behövs för att kunna avboka i appen.
     let occasionId = null;
@@ -165,12 +191,12 @@ function book(jar, outlet, date, time) {
     } catch (error) {
       // Bokningen är redan bekräftad. Utan id får den avbokas på qtkund.
     }
-    return {
+    return answer({
       status: 'booked',
       message: text_(result.success),
       occasionId: occasionId,
       cost: balance.cost ? text_(balance.cost) : null,
-    };
+    });
   });
 }
 

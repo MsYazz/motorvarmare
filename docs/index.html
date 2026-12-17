@@ -80,7 +80,7 @@
     <div id="outlet" class="card" hidden></div>
     <p id="hint"></p>
     <div id="presets"></div>
-    <button id="remove">Ta bort förval</button>
+    <button id="remove">Ta bort snabbval</button>
     <div class="card">
       <h2>Mina bokade tider</h2>
       <div id="bookings"></div>
@@ -91,7 +91,7 @@
       <form id="add">
         <input id="time" type="time" aria-label="Anpassad avresetid">
         <button type="button" id="book-custom" class="primary">Boka</button>
-        <button>+ Lägg till förval</button>
+        <button>+ Lägg till snabbval</button>
       </form>
     </div>
   </div>
@@ -281,7 +281,7 @@
       });
       return button;
     }));
-    $('remove').textContent = removing ? 'Klar' : 'Ta bort förval';
+    $('remove').textContent = removing ? 'Klar' : 'Ta bort snabbval';
     $('book-custom').disabled = working || !selected;
     $('fetch').disabled = working && !fetching; // under hämtningen är knappen stoppknapp
     $('fetch').textContent = fetching ? fetchProgress : 'Hämta mina bokningar';
@@ -545,30 +545,72 @@
     }
   }
 
-  // Bokar, lägger tiden i appens lista och visar hur det gick.
-  // note: tillägg om det inte gick vägen. retry: knappar vid nej. done: knappar när det gick bra.
-  async function bookAndReport(outlet, date, time, summary, { title = '✅ Tiden är bokad', note, retry, done } = {}) {
+  // Tar bort tider ur appens egen lista.
+  const forgetWhere = (gone) => store.set('mv-bookings', readBookings().filter((b) => !gone(b)));
+
+  // Bokar, uppdaterar appens lista och visar hur det gick.
+  // replace: id för tider som får tas bort. changing: bokningen som ändras. done: knappar när det gick bra.
+  async function bookAndReport(outlet, date, time, summary, options = {}) {
+    const { replace = [], changing, done } = options;
     try {
-      const reply = await call('book', outlet, date, time);
+      const reply = await call('book', outlet, date, time, replace);
+      const removed = reply.removed || [];
+      const removedIds = removed.map((row) => row.occasionId);
+      forgetWhere((b) => removedIds.includes(b.occasionId));
+      const gone = removed.length ? `Borttagen tid: ${removed.map((row) => row.text).join(', ')}` : '';
+
       if (!reply.ok) {
-        showDialog('❌ Tiden bokades inte', [summary, reply.error, note], outlet, retry);
+        showDialog('❌ Tiden bokades inte', [summary, reply.error], outlet);
+      } else if (reply.status === 'occupied') {
+        askReplace(outlet, date, time, summary, options, reply.existing);
       } else if (reply.status === 'booked') {
+        // En tid per stolpe: andra tider här som inte är förlupna finns inte längre.
+        forgetWhere((b) => (b.outlet.id === outlet.id && !(b.date && isExpired(b)))
+          || (changing && b.key === changing.key));
         addBooking(outlet, date, time, reply.occasionId);
-        showDialog(title, [
+        showDialog(removed.length || changing ? '✅ Tiden är ändrad' : '✅ Tiden är bokad', [
           summary,
           outlet.area,
+          gone,
           reply.cost && `Kostnad: ${reply.cost}`,
           reply.message && `Systemets svar: ${reply.message}`,
         ], outlet, done && done());
+      } else if (reply.status === 'failed') {
+        showDialog('❌ Tiden bokades inte', [summary, reply.message, gone], outlet, restoreButtons(outlet, removed));
       } else {
         showDialog('⚠️ Oklart om tiden bokades',
-          [summary, reply.message, note, 'Kontrollera innan du försöker igen.'], outlet);
+          [summary, reply.message, gone, 'Kontrollera innan du försöker igen.'], outlet);
       }
     } catch (error) {
       // Anropet till Google bröts: bokningen kan ha hunnit gå igenom.
-      showDialog('⚠️ Oklart om tiden bokades',
-        [summary, 'Kontakten bröts.', note, 'Kontrollera innan du försöker igen.'], outlet);
+      showDialog('⚠️ Oklart om tiden bokades', [summary, 'Kontakten bröts.',
+        replace.length && 'Den gamla tiden kan vara borttagen.', 'Kontrollera innan du försöker igen.'], outlet);
     }
+  }
+
+  // QT Kund tillåter en tid per stolpe. Appen följer samma regel och frågar innan något tas bort.
+  function askReplace(outlet, date, time, summary, options, existing) {
+    const one = existing.length === 1;
+    const replace = existing.map((row) => row.occasionId);
+    showDialog(one ? 'Befintlig bokning tas bort' : 'Befintliga bokningar tas bort', [
+      `${outlet.name} har redan ${one ? 'en tid' : `${existing.length} tider`}: ${
+        existing.map((row) => row.text || 'tid okänd').join(', ')}.`,
+      `Ny tid: ${summary}`,
+      one ? 'Befintlig bokning kommer att tas bort. OK?' : 'Befintliga bokningar kommer att tas bort. OK?',
+    ], outlet, [
+      ['OK', () => whileWorking('Byter tid ...',
+        () => bookAndReport(outlet, date, time, summary, { ...options, replace })), 'primary'],
+      ['Avbryt'],
+    ]);
+  }
+
+  // Nekades den nya tiden efter att den gamla tagits bort erbjuds den gamla tillbaka.
+  function restoreButtons(outlet, removed) {
+    const old = removed.length === 1 && parseDeparture(removed[0].text);
+    if (!old || !(new Date(`${old.date}T${old.time}`) > new Date())) return undefined;
+    const summary = `${outlet.name}, avresa ${old.date} kl ${old.time}`;
+    return [['Boka gamla tiden igen', () => whileWorking('Bokar den gamla tiden ...',
+      () => bookAndReport(outlet, old.date, old.time, summary)), 'primary'], ['Stäng']];
   }
 
   async function choose(time) {
@@ -585,49 +627,15 @@
     }));
   }
 
-  // Ändrad avresa: den gamla tiden avbokas först, sedan bokas den nya.
+  // Ändrad avresa: servern tar bort den gamla tiden och bokar den nya i samma anrop.
   async function extend(booking, date, time) {
     if (!(new Date(`${date}T${time}`) > new Date())) {
       askExtend(booking, date, time, 'Välj ett datum och en tid som inte har passerat.');
       return;
     }
-    const expired = isExpired(booking);
-    if (!booking.occasionId && !expired) {
-      showDialog('Kan inte ändra här',
-        [describe(booking), 'Appen fick inget id för bokningen. Ändra tiden i QT Kund.'], booking.outlet);
-      return;
-    }
     const summary = `${booking.outlet.name}, ny avresa ${date} kl ${time}`;
-
-    await whileWorking('Ändrar ...', async () => {
-      if (booking.occasionId) {
-        let cancelled;
-        try {
-          cancelled = await call('cancel', booking.outlet, booking.occasionId);
-        } catch (error) {
-          cancelled = { ok: false, error: 'Kontakten bröts.' };
-        }
-        const removed = cancelled.ok && (cancelled.status === 'cancelled' || cancelled.status === 'gone');
-        // En förlupen tid har inget att skydda: den nya bokas även om den gamla inte gick att ta bort.
-        if (cancelled.loggedOut || (!removed && !expired)) {
-          showDialog('❌ Tiden ändrades inte', [describe(booking), cancelled.error || cancelled.message,
-            'Ingen ny tid har bokats. Kontrollera den gamla i QT Kund.'], booking.outlet);
-          return;
-        }
-      }
-      forget(booking);
-      await bookAndReport(booking.outlet, date, time, summary, expired ? { title: '✅ Tiden är ändrad' } : {
-        title: '✅ Tiden är ändrad',
-        note: `Den gamla tiden (${booking.date ? `${booking.date} kl ${booking.time}` : booking.text}) är redan avbokad.`,
-        retry: booking.date ? [['Boka gamla tiden igen', () => restore(booking), 'primary'], ['Stäng']] : undefined,
-      });
-    });
-  }
-
-  // Tar tillbaka tiden som avbokades när den nya inte gick att boka.
-  async function restore(booking) {
-    await whileWorking('Bokar den gamla tiden ...',
-      () => bookAndReport(booking.outlet, booking.date, booking.time, describe(booking)));
+    await whileWorking('Ändrar ...', () => bookAndReport(booking.outlet, date, time, summary,
+      { replace: booking.occasionId ? [booking.occasionId] : [], changing: booking }));
   }
 
   function askExtend(booking, date = booking.date || dateOf(new Date()), time = booking.time, problem = '') {
